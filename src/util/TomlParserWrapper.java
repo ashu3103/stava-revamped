@@ -3,8 +3,10 @@ package util;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Map;
 
 import com.moandjiezana.toml.Toml;
+import com.moandjiezana.toml.TomlWriter;
 
 public class TomlParserWrapper {
     /**
@@ -31,5 +33,11 @@ public class TomlParserWrapper {
             System.err.println("Toml file: " + configPath + " is invalid");
             throw e;
         }
+    }
+
+    static Toml mapToToml(Map<String, Object> m) {
+        TomlWriter writer = new TomlWriter();
+        String out = writer.write(m);
+        return new Toml().read(out);
     }
 }
