@@ -9,13 +9,13 @@ public class TomlParamBinder {
         TomlWalker walker = new TomlWalker(toml);
         PlaceholderVisitor visitor = new PlaceholderVisitor();
 
-        walker.walk(toml.toMap(), visitor);
+        walker.walk("", toml.toMap(), visitor);
     }
 }
 
 class PlaceholderVisitor implements TomlVisitor {
     @Override
-    public void visitString(String value, Toml toml) {
+    public void visitString(String k, String value, Toml toml) {
         int openBraceIndex;
         int closeBraceIndex = -1;
         
@@ -35,9 +35,12 @@ class PlaceholderVisitor implements TomlVisitor {
                 if (toml.containsPrimitive(key)) {
                     Map<String, Object> tomlMap = toml.toMap();
                     String replaceValue = TomlParserWrapper.getPrimitiveString(tomlMap, key);
+                    if (replaceValue == null) return;
                     value = value.replace("{" + key + "}", replaceValue);
-                    if (!TomlParserWrapper.setPrimitiveString(tomlMap, key, value)) return;
+                    if (!TomlParserWrapper.setPrimitiveString(tomlMap, k, value)) return;
                     toml = TomlParserWrapper.mapToToml(tomlMap);
+                } else {
+                    return;
                 }
                 closeBraceIndex = -1;
             } catch (IndexOutOfBoundsException e) {
