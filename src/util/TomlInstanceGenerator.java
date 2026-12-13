@@ -7,12 +7,30 @@ import java.util.Map;
 
 import com.moandjiezana.toml.Toml;
 
+/**
+ * Defines the schema for a TOML configuration parameter.
+ *
+ * <p>A specification associates a dotted key with its expected Java type,
+ * whether the parameter is required, and its default value when optional.
+ * It also provides utilities for retrieving and validating parameter values
+ * from TOML configurations.
+ *
+ * @param <T> the expected Java type of the parameter
+ */
 class Spec<T> {
     final String   key;
     final Class<T> type;
     final boolean  required;
     final T        defaultValue;
 
+    /**
+     * Creates a parameter specification.
+     *
+     * @param key the dotted key identifying the parameter in the TOML hierarchy
+     * @param type the expected Java type of the parameter
+     * @param required whether the parameter must be present in the configuration
+     * @param defaultValue the default value to use when the parameter is absent
+     */
     Spec(String key, Class<T> type, boolean required, T defaultValue) {
         this.key = key;
         this.type = type;
@@ -20,14 +38,43 @@ class Spec<T> {
         this.defaultValue = defaultValue;
     }
 
+    /**
+     * Creates a specification for a mandatory parameter.
+     *
+     * @param key the dotted key identifying the parameter
+     * @param type the expected Java type of the parameter
+     * @param <T> the expected Java type of the parameter
+     * @return a specification representing a required parameter
+     */
     static <T> Spec<T> required(String key, Class<T> type) {
         return new Spec<>(key, type, true, null);
     }
 
+    /**
+     * Creates a specification for an optional parameter with a default value.
+     *
+     * @param key the dotted key identifying the parameter
+     * @param type the expected Java type of the parameter
+     * @param defaultValue the value to use when the parameter is absent
+     * @param <T> the expected Java type of the parameter
+     * @return a specification representing an optional parameter
+     */
     static <T> Spec<T> optional(String key, Class<T> type, T defaultValue) {
-        return new Spec<>(key, type, true, defaultValue);
+        return new Spec<>(key, type, false, defaultValue);
     }
 
+    /**
+     * Retrieves the parameter value from a TOML document using its
+     * expected type.
+     *
+     * <p>Delegates value retrieval to the corresponding type-specific
+     * accessor provided by {@link Toml}.
+     *
+     * @param toml the TOML document containing the parameter
+     * @return the retrieved parameter value, or {@code null} if the key
+     *         is absent
+     * @throws IllegalArgumentException if the specified type is unsupported
+     */
     Object read(Toml toml) {
         Class<?> t = this.type;
         if (t == String.class)  return toml.getString(this.key);
@@ -38,6 +85,21 @@ class Spec<T> {
         throw new IllegalArgumentException("Unsupported type: " + t);
     }
 
+    /**
+     * Validates and converts a raw parameter value to its expected Java type.
+     *
+     * <p>Allows compatible numeric conversions where applicable. For example,
+     * integral values represented by {@link Integer}, {@link Short}, or
+     * {@link Byte} are converted to {@link Long}, while any {@link Number}
+     * can be converted to {@link Double}. List values are copied to prevent
+     * modifications to the original list.
+     *
+     * @param raw the value to validate and convert
+     * @return the value converted to the expected type
+     * @throws IllegalArgumentException if the value is {@code null},
+     *         incompatible with the expected type, or the specified type
+     *         is unsupported
+     */
     Object cast(Object raw) {
         if (raw == null) {
             throw new IllegalArgumentException("Null value for key: " + this.key);
@@ -69,6 +131,19 @@ class Spec<T> {
     }
 }
 
+/**
+ * Generates TOML configuration instances from a base configuration.
+ *
+ * <p>Expands configuration parameters defined under the {@code matrix}
+ * section using Cartesian-product combinations. Parameters defined under
+ * {@code link} sections are combined element-wise and subsequently merged
+ * with the generated matrix combinations.
+ *
+ * <p>Each resulting configuration is constructed according to the parameter
+ * specifications defined in {@link #SPECS}. Required parameters must be
+ * provided, while optional parameters use their specified default values
+ * when absent.
+ */
 public class TomlInstanceGenerator {
     static List<Map<String, Object>> matrixCartesianResult = new ArrayList<>();
     static List<Map<String, Object>> linkElementWiseResult = new ArrayList<>();
@@ -111,7 +186,17 @@ public class TomlInstanceGenerator {
     );
 
     /**
-     * Reads the base toml and creates configuration instances
+     * Generates configuration instances from the supplied base TOML document.
+     *
+     * <p>Processes the {@code matrix} section to generate Cartesian-product
+     * combinations, then processes each {@code link} section to generate
+     * element-wise combinations. The resulting combinations are consolidated
+     * and used to construct individual TOML configuration instances.
+     *
+     * @param toml the base TOML configuration containing the matrix,
+     *             link sections, and common parameters
+     * @return a list of generated TOML configuration instances
+     * @throws RuntimeException if configuration generation fails
      */
     public List<Toml> generateInstances(Toml toml) throws RuntimeException {
         List<Toml> tomls = new ArrayList<>();
@@ -124,6 +209,8 @@ public class TomlInstanceGenerator {
 
         /* find the links  */
         for (Map.Entry<String, Object> entry : toml.entrySet()) {
+            matrixCartesianResult.clear();
+            linkElementWiseResult.clear();
             String key = entry.getKey();
 
             if (key.startsWith("link")) {
@@ -152,6 +239,30 @@ public class TomlInstanceGenerator {
         return tomls;
     }
 
+    /**
+     * Constructs a TOML configuration instance from a parameter combination.
+     *
+     * <p>Iterates over the parameter specifications in {@link #SPECS} and
+     * determines the value of each parameter using the following precedence:
+     *
+     * <ol>
+     *   <li>Use the value from the supplied combination, if present.</li>
+     *   <li>Otherwise, retrieve the value from the base TOML configuration,
+     *       if present.</li>
+     *   <li>Otherwise, use the default value for an optional parameter.</li>
+     * </ol>
+     *
+     * <p>If a required parameter is missing, an exception is thrown.
+     * The resulting parameter values are assembled into a nested map and
+     * converted into a {@link Toml} object.
+     *
+     * @param tuple the parameter combination used to construct the instance
+     * @param toml the base TOML configuration providing common parameter values
+     * @return the generated TOML configuration instance
+     * @throws IllegalArgumentException if a parameter value has an
+     *         incompatible type
+     * @throws IllegalStateException if a required parameter is missing
+     */
     private Toml generateInstance(Map<String, Object> tuple, Toml toml) {
         Map<String, Object> newTomlMap = new LinkedHashMap<>();
 
@@ -174,6 +285,19 @@ public class TomlInstanceGenerator {
 
         return TomlParserWrapper.mapToToml(newTomlMap);
     }
+
+    /**
+     * Combines matrix configurations with element-wise link configurations
+     * using a Cartesian product.
+     *
+     * <p>Each matrix entry is merged with every link entry to produce a new
+     * configuration combination. In case of duplicate keys, values from
+     * the link entry take precedence.
+     *
+     * @param matrix the existing matrix combinations
+     * @param link the element-wise link combinations
+     * @return the merged configuration combinations
+     */
     private List<Map<String, Object>> consolidateLinkIntoMatrix(
             List<Map<String, Object>> matrix,
             List<Map<String, Object>> link) {
@@ -186,6 +310,18 @@ public class TomlInstanceGenerator {
             })).toList();
     }
 
+    /**
+     * Generates element-wise combinations of the values associated with
+     * the supplied keys.
+     *
+     * <p>Values at the same index across different keys are grouped into
+     * a single configuration combination. The number of combinations is
+     * determined by the shortest list among the specified keys; any
+     * remaining elements in longer lists are ignored.
+     *
+     * @param keys the dotted keys identifying the parameter lists
+     * @param matrix the TOML table containing the parameter values
+     */
     private void elementWiseCombinationOfLink(
             List<String> keys,
             Toml matrix) {
@@ -206,6 +342,19 @@ public class TomlInstanceGenerator {
         }
     }
 
+    /**
+     * Generates all possible combinations of parameter values using
+     * a recursive Cartesian-product algorithm.
+     *
+     * <p>At each recursion level, selects one value from the list associated
+     * with the current key. Once all keys have been processed, the resulting
+     * combination is added to {@code matrixCartesianResult}.
+     *
+     * @param keys the dotted keys identifying the parameter lists
+     * @param matrix the TOML table containing the parameter values
+     * @param index the index of the key currently being processed
+     * @param current the partially constructed parameter combination
+     */
     private void cartesianProductCombination(
         List<String> keys,
         Toml matrix,
@@ -230,6 +379,22 @@ public class TomlInstanceGenerator {
         current.remove(key);
     }
 
+    /**
+     * Recursively extracts the dotted paths of all list-valued leaves
+     * from a nested TOML map.
+     *
+     * <p>Nested maps are traversed recursively, while lists are treated
+     * as parameter collections and their corresponding dotted paths are
+     * added to the supplied key list. Values of unsupported types cause
+     * an exception to be thrown.
+     *
+     * @param map the TOML map to traverse
+     * @param keys the list to which discovered dotted paths are appended
+     * @param prefix the dotted path accumulated from parent keys
+     * @throws NullPointerException if a map entry has a {@code null} value
+     * @throws IllegalArgumentException if a leaf value is neither a map
+     *         nor a list
+     */
     private void getRecursiveKeys(Map<String, Object> map, List<String> keys, String prefix) {
         for (Map.Entry<String, Object> e : map.entrySet()) {
             String path = prefix.isEmpty() ? e.getKey() : prefix + "." + e.getKey();
@@ -252,6 +417,17 @@ public class TomlInstanceGenerator {
         }
     }
 
+    /**
+     * Inserts a value into a nested map using a dotted key as its path.
+     *
+     * <p>Creates intermediate maps whenever the corresponding path
+     * components do not already resolve to maps. If an existing
+     * intermediate value is not a map, it is replaced with a new map.
+     *
+     * @param root the root map into which the value is inserted
+     * @param dottedKey the dot-separated path identifying the insertion location
+     * @param value the value to insert at the specified path
+     */
     @SuppressWarnings("unchecked")
     private static void putPath(Map<String, Object> root, String dottedKey, Object value) {
         String[] parts = dottedKey.split("\\.");
